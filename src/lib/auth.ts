@@ -1,3 +1,11 @@
+export const DASHBOARD_MODULES = [
+  "overview", "facturas", "notas-credito", "anular-facturas", "proformas", "facturas-proforma",
+  "caja", "pagos-servicios", "alertas-bodegas", "facturas-servicios", "pagos-bac",
+  "cai-correlativos", "plantilla-factura", "storeganise", "estado-sistema", "reportes", "alertas",
+] as const;
+
+export type DashboardModule = (typeof DASHBOARD_MODULES)[number];
+
 export type DashboardUser = {
   id: string;
   name: string;
@@ -10,6 +18,8 @@ export type DashboardUser = {
   invitedById?: string;
   invitedByName?: string;
   invitedByEmail?: string;
+  modulePermissions?: DashboardModule[];
+  canInvite?: boolean;
 };
 
 const USERS_KEY = "rss-dashboard-users";
@@ -112,6 +122,16 @@ export function isRootUser(user: DashboardUser | null | undefined) {
   return user?.id === ROOT_USER_ID;
 }
 
+export function canInviteUsers(user: DashboardUser | null | undefined) {
+  return Boolean(user && (isRootUser(user) || user.canInvite !== false));
+}
+
+export function canAccessModule(user: DashboardUser | null | undefined, module: DashboardModule) {
+  if (!user) return false;
+  if (isRootUser(user) || !user.modulePermissions) return true;
+  return user.modulePermissions.includes(module);
+}
+
 export function findPasswordResetUser(email: string) {
   const normalizedEmail = email.trim().toLowerCase();
   const user = getUsers().find((item) => item.email.toLowerCase() === normalizedEmail) ?? null;
@@ -128,6 +148,7 @@ export function inviteUser(
   email: string,
   password: string,
   invitedBy?: Pick<DashboardUser, "id" | "name" | "email"> | null,
+  modulePermissions?: DashboardModule[],
 ) {
   const users = getUsers();
   const normalizedEmail = email.trim().toLowerCase();
@@ -148,6 +169,8 @@ export function inviteUser(
     invitedById: invitedBy?.id,
     invitedByName: invitedBy?.name,
     invitedByEmail: invitedBy?.email,
+    modulePermissions: modulePermissions ?? [],
+    canInvite: false,
   };
 
   saveUsers([...users, user]);
@@ -160,6 +183,7 @@ export function activateInvitedUser(
   temporaryPassword: string,
   nextPassword: string,
   invitedBy?: Pick<DashboardUser, "id" | "name" | "email"> | null,
+  modulePermissions?: DashboardModule[],
 ) {
   const users = getUsers();
   const normalizedEmail = email.trim().toLowerCase();
@@ -178,6 +202,8 @@ export function activateInvitedUser(
         invitedById: user.invitedById ?? invitedBy?.id,
         invitedByName: user.invitedByName ?? invitedBy?.name,
         invitedByEmail: user.invitedByEmail ?? invitedBy?.email,
+        modulePermissions: modulePermissions ?? user.modulePermissions ?? [],
+        canInvite: false,
       }
     : {
         id: `USR-${String(users.length + 1).padStart(3, "0")}`,
@@ -191,6 +217,8 @@ export function activateInvitedUser(
         invitedById: invitedBy?.id,
         invitedByName: invitedBy?.name,
         invitedByEmail: invitedBy?.email,
+        modulePermissions: modulePermissions ?? [],
+        canInvite: false,
       };
 
   saveUsers(user ? users.map((item) => (item.email.toLowerCase() === normalizedEmail ? activatedUser : item)) : [...users, activatedUser]);
