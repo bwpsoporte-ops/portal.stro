@@ -1,10 +1,23 @@
+
 "use client";
 
 import { useEffect, useState } from "react";
 import { PageHeader } from "@/components/page-header";
 import { StatusBadge } from "@/components/status-badge";
 import { ActionButton, TextInput } from "@/components/ui";
-import { changePassword, DashboardUser, getCurrentUser, getUsers, inviteUser, isRootUser } from "@/lib/auth";
+import { canInviteUsers, changePassword, DashboardModule, DashboardUser, getCurrentUser, getUsers, canAccessModule, isRootUser } from "@/lib/auth";
+
+const moduleOptions: Array<{ id: DashboardModule; label: string }> = [
+  { id: "overview", label: "Overview" }, { id: "facturas", label: "Facturas" },
+  { id: "notas-credito", label: "Notas de crédito" }, { id: "anular-facturas", label: "Anular facturas" },
+  { id: "proformas", label: "Proformas" }, { id: "facturas-proforma", label: "Factura proforma" },
+  { id: "caja", label: "Caja" }, { id: "pagos-servicios", label: "Pagos de servicios" },
+  { id: "alertas-bodegas", label: "Alertas de bodegas" }, { id: "facturas-servicios", label: "Facturas de servicios" },
+  { id: "pagos-bac", label: "Pagos BAC" }, { id: "cai-correlativos", label: "CAI / Correlativos" },
+  { id: "plantilla-factura", label: "Plantilla de Factura" }, { id: "storeganise", label: "Storeganise" },
+  { id: "reportes", label: "Reportes" },
+  { id: "alertas", label: "Alertas" },
+];
 
 function formatDate(value: string) {
   if (value === "Pendiente de primer acceso") return value;
@@ -26,6 +39,7 @@ export default function ConfiguracionPage() {
   const [inviteMessage, setInviteMessage] = useState("");
   const [passwordMessage, setPasswordMessage] = useState("");
   const [isInviteSending, setIsInviteSending] = useState(false);
+  const [selectedModules, setSelectedModules] = useState<DashboardModule[]>([]);
   const visibleUsers = currentUser && !isRootUser(currentUser)
     ? users.filter((user) => user.invitedById === currentUser.id)
     : users;
@@ -57,7 +71,8 @@ export default function ConfiguracionPage() {
 
   const handleInvite = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    const form = new FormData(event.currentTarget);
+    const formElement = event.currentTarget;
+    const form = new FormData(formElement);
     const name = String(form.get("name") ?? "");
     const email = String(form.get("email") ?? "");
     const password = String(form.get("password") ?? "");
@@ -72,47 +87,54 @@ export default function ConfiguracionPage() {
       return;
     }
 
-    if (getUsers().some((user) => user.email.toLowerCase() === email.trim().toLowerCase())) {
-      setInviteMessage("Ya existe un usuario registrado con ese correo.");
+    if (!canInviteUsers(currentUser)) {
+      setInviteMessage("Tu usuario no tiene permiso para invitar a otras personas.");
+      return;
+    }
+
+    if (!selectedModules.length) {
+      setInviteMessage("Selecciona al menos un módulo para el nuevo usuario.");
       return;
     }
 
     setIsInviteSending(true);
     setInviteMessage("Enviando invitación por correo...");
 
-    const response = await fetch("/api/invitations/send", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        name,
-        email,
-        temporaryPassword: password,
-        invitedById: currentUser.id,
-        invitedByName: currentUser.name,
-        invitedByEmail: currentUser.email,
-      }),
-    });
-    const data = (await response.json()) as { ok: boolean; message: string };
+    try {
+      const response = await fetch("/api/invitations/send", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name,
+          email,
+          temporaryPassword: password,
+          invitedById: currentUser.id,
+          invitedByName: currentUser.name,
+          invitedByEmail: currentUser.email,
+          modulePermissions: selectedModules,
+          canInvite: form.get("canInvite") === "on",
+        }),
+      });
+      const data = (await response.json()) as { ok: boolean; message: string };
 
-    if (!response.ok || !data.ok) {
-      setInviteMessage(data.message ?? "No se pudo enviar la invitación.");
-      setIsInviteSending(false);
-      return;
-    }
-
-    const result = inviteUser(name, email, password, currentUser);
-    setInviteMessage(result.ok ? `${data.message} El acceso quedó creado como pendiente de primer ingreso.` : result.message);
-    if (result.ok) {
-      try {
-        const usersResponse = await fetch("/api/users");
-        const usersData = (await usersResponse.json()) as { ok: boolean; users?: DashboardUser[] };
-        setUsers(usersResponse.ok && usersData.ok && usersData.users ? usersData.users : getUsers());
-      } catch {
-        setUsers(getUsers());
+      if (!response.ok || !data.ok) {
+        setInviteMessage(data.message ?? "No se pudo enviar la invitación.");
+        return;
       }
-      event.currentTarget.reset();
-    }
-    setIsInviteSending(false);
+
+      setInviteMessage(data.message);
+      try {
+          const usersResponse = await fetch("/api/users");
+          const usersData = (await usersResponse.json()) as { ok: boolean; users?: DashboardUser[] };
+          setUsers(usersResponse.ok && usersData.ok && usersData.users ? usersData.users : getUsers());
+        } catch {
+          setUsers(getUsers());
+        }
+      formElement.reset();
+      setSelectedModules([]);
+    } catch {
+      setInviteMessage("No se pudo confirmar el envío. Revisa la lista antes de volver a invitar.");
+    } finally { setIsInviteSending(false); }
   };
 
   const handlePasswordChange = (event: React.FormEvent<HTMLFormElement>) => {
@@ -165,12 +187,12 @@ export default function ConfiguracionPage() {
           <div className="mt-5 grid gap-3 border-t border-sky-100 pt-4 text-sm sm:grid-cols-3">
             <div><p className="text-xs font-black uppercase text-slate-400">ID de usuario</p><p className="mt-1 font-bold text-slate-700">{currentUser?.id ?? "-"}</p></div>
             <div><p className="text-xs font-black uppercase text-slate-400">Último acceso</p><p className="mt-1 font-bold text-slate-700">{currentUser ? formatDate(currentUser.lastAccess) : "-"}</p></div>
-            <div><p className="text-xs font-black uppercase text-slate-400">Permisos</p><p className="mt-1 font-bold text-slate-700">Acceso completo al dashboard</p></div>
+            <div><p className="text-xs font-black uppercase text-slate-400">Permisos</p><p className="mt-1 font-bold text-slate-700">{currentUser?.modulePermissions ? `${moduleOptions.filter(m => currentUser.modulePermissions?.includes(m.id)).length} módulo(s) autorizado(s)` : "Acceso completo al dashboard"}</p></div>
           </div>
         </section>
 
         <div className="grid gap-5 xl:grid-cols-2">
-          <section className="rounded-lg border border-slate-200 bg-white p-5">
+          {canInviteUsers(currentUser) ? <section className="rounded-lg border border-slate-200 bg-white p-5">
             <p className="text-xs font-black uppercase text-sky-600">Gestión de accesos</p>
             <h2 className="mt-1 text-lg font-black text-slate-950">Invitar usuario</h2>
             <p className="mt-1 text-sm leading-6 text-slate-500">Crea un acceso para otro miembro del equipo y envíale la invitación por correo.</p>
@@ -178,6 +200,19 @@ export default function ConfiguracionPage() {
               <Field label="Nombre completo"><TextInput name="name" placeholder="Nombre del usuario" required /></Field>
               <Field label="Correo electrónico"><TextInput name="email" placeholder="usuario@empresa.com" required type="email" /></Field>
               <Field label="Contraseña temporal"><TextInput minLength={8} name="password" placeholder="Mínimo 8 caracteres" required type="password" /></Field>
+              <fieldset>
+                <legend className="mb-2 text-xs font-black uppercase text-slate-500">Módulos permitidos</legend>
+                <p className="mb-3 text-xs text-slate-500">Selecciona exactamente las secciones que podrá consultar este usuario.</p>
+                <div className="grid gap-2 sm:grid-cols-2">
+                  {moduleOptions.filter(module => canAccessModule(currentUser, module.id)).map((module) => (
+                    <label key={module.id} className={`flex cursor-pointer items-center gap-3 rounded-lg border p-3 text-sm font-bold transition ${selectedModules.includes(module.id) ? "border-[#004B13] bg-emerald-50 text-[#004B13]" : "border-slate-200 text-slate-600 hover:bg-slate-50"}`}>
+                      <input type="checkbox" checked={selectedModules.includes(module.id)} onChange={(event) => { const checked = event.currentTarget.checked; setSelectedModules(current => checked ? [...current, module.id] : current.filter(id => id !== module.id)); }} className="h-4 w-4 accent-[#004B13]" />
+                      {module.label}
+                    </label>
+                  ))}
+                </div>
+              </fieldset>
+              <label className="flex items-center gap-2 text-sm font-bold"><input type="checkbox" name="canInvite" />Permitir que este usuario invite a otros y elija sus módulos permitidos</label>
               {inviteMessage ? <p className="rounded-md border border-sky-200 bg-sky-50 p-3 text-sm font-bold text-sky-700">{inviteMessage}</p> : null}
               <button
                 type="submit"
@@ -187,9 +222,9 @@ export default function ConfiguracionPage() {
                 {isInviteSending ? "Enviando..." : "Crear acceso"}
               </button>
             </form>
-          </section>
+          </section> : null}
 
-          <section className="rounded-lg border border-slate-200 bg-white p-5">
+          <section className={`rounded-lg border border-slate-200 bg-white p-5 ${canInviteUsers(currentUser) ? "" : "xl:col-span-2"}`}>
             <p className="text-xs font-black uppercase text-sky-600">Seguridad</p>
             <h2 className="mt-1 text-lg font-black text-slate-950">Cambiar contraseña</h2>
             <p className="mt-1 text-sm leading-6 text-slate-500">Actualiza periódicamente tu contraseña para proteger tu cuenta.</p>
@@ -214,7 +249,7 @@ export default function ConfiguracionPage() {
           </div>
           <div className="overflow-x-auto">
             <table>
-              <thead><tr><th>Usuario</th><th>Correo</th><th>Rol</th><th>Estado</th><th>Último acceso</th><th>Invitado por</th></tr></thead>
+              <thead><tr><th>Usuario</th><th>Correo</th><th>Rol</th><th>Módulos</th><th>Puede invitar</th><th>Estado</th><th>Último acceso</th><th>Invitado por</th></tr></thead>
               <tbody>
                 {visibleUsers.length ? visibleUsers.map((user) => (
                   <tr key={user.id}>
@@ -224,13 +259,15 @@ export default function ConfiguracionPage() {
                     </td>
                     <td>{user.email}</td>
                     <td>{user.role}</td>
+                    <td className="min-w-56 text-xs">{user.modulePermissions ? moduleOptions.filter(m => user.modulePermissions?.includes(m.id)).map(m => m.label).join(", ") || "Sin módulos asignados" : "Acceso completo"}</td>
+                    <td>{canInviteUsers(user) ? "Sí" : "No"}</td>
                     <td><StatusBadge tone="green">{user.status}</StatusBadge></td>
                     <td>{formatDate(user.lastAccess)}</td>
                     <td>{user.invitedByName ? `${user.invitedByName} | ${user.invitedByEmail}` : "Sin registro"}</td>
                   </tr>
                 )) : (
                   <tr>
-                    <td colSpan={6} className="text-center font-bold text-slate-500">No hay usuarios invitados todavía.</td>
+                    <td colSpan={8} className="text-center font-bold text-slate-500">No hay usuarios invitados todavía.</td>
                   </tr>
                 )}
               </tbody>
